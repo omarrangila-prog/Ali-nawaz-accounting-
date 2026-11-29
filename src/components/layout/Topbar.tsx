@@ -15,7 +15,7 @@ interface Props {
 
 export function Topbar({ onMenu, onSearch }: Props) {
   const { mockMode, user, signOut } = useAuth();
-  const { period, setPeriod, online, dataset, settings } = useData();
+  const { period, setPeriod, dataset, settings } = useData();
   const { lang, setLang } = useI18n();
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -73,11 +73,6 @@ export function Topbar({ onMenu, onSearch }: Props) {
         <button className={lang === 'ur' ? 'active' : ''} onClick={() => setLang('ur')}>اردو</button>
       </div>
 
-      {!online && (
-        <span className="badge badge-orange offline-pill" title="Offline — changes sync automatically">
-          <Icon name="wifi-off" size={13} /> Offline
-        </span>
-      )}
       {mockMode && (
         <span className="badge badge-gray demo-pill" title="Running in local demo mode (no Firebase)">
           Demo

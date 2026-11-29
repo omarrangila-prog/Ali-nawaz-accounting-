@@ -73,7 +73,7 @@
   color: var(--text-soft);
 }
 
-.offline-pill, .demo-pill { height: 28px; }
+.demo-pill { height: 28px; }
 .lang-toggle button { padding: 5px 10px; font-size: 12.5px; }
 
 /* Tools: inline group on desktop, overflow "More" menu on small screens. */

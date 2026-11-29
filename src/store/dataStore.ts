@@ -1102,15 +1102,13 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
   (window as any).__bondStore = useData;
 }
 
-// Track connectivity for the offline banner + auto-sync UX.
+// Track connectivity. Syncing happens quietly — nothing is shown to the user.
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     useData.getState().setOnline(true);
-    toast.success('Back online — syncing…');
   });
   window.addEventListener('offline', () => {
     useData.getState().setOnline(false);
-    toast.warning('Offline — changes saved locally and will sync.');
   });
 }
 
