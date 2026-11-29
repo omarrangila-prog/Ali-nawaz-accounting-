@@ -31,6 +31,7 @@ import {
   subscribeCollection,
   upsertDoc,
   removeDoc,
+  writeSet,
   type CollectionName,
 } from '@/firebase/dataAccess';
 import {
@@ -181,6 +182,11 @@ async function seedPakistaniBanks(workspace: string): Promise<void> {
   }
 }
 
+/** One audit line, ready to save alongside the entry it describes. */
+function auditRecord(entry: Omit<PdcAuditLog, 'id' | 'at' | 'date' | 'user'>, user: string): PdcAuditLog {
+  return { id: uid(), at: now(), date: todayISO(), user, ...entry };
+}
+
 export const usePdc = create<PdcStore>((set, get) => ({
   uidRef: null,
   ready: false,
@@ -275,20 +281,14 @@ export const usePdc = create<PdcStore>((set, get) => ({
 
     set({ saving: true });
     try {
-      // Ledger lines first: if the run dies midway, the register won't show a
-      // transaction whose money effect never landed.
-      for (const line of posting.lines) {
-        await upsertDoc(workspace, 'pdcLedger', line);
-      }
-      if (posting.cheque) {
-        await upsertDoc(workspace, 'pdcCheques', posting.cheque);
-      }
-      for (const m of posting.movements) {
-        await upsertDoc(workspace, 'pdcMovements', m);
-      }
-      await upsertDoc(workspace, 'pdcTransactions', posting.txn);
-
-      await get().logAudit({
+      // The whole entry — lines, cheque, movements, header, audit — is saved
+      // in one go: all of it or none of it, never half an entry.
+      const w = writeSet(workspace);
+      for (const line of posting.lines) w.set('pdcLedger', line);
+      if (posting.cheque) w.set('pdcCheques', posting.cheque);
+      for (const m of posting.movements) w.set('pdcMovements', m);
+      w.set('pdcTransactions', posting.txn);
+      w.set('pdcAudit', auditRecord({
         action: opts.action ?? 'create',
         entity: 'transaction',
         entityId: posting.txn.id,
@@ -296,7 +296,8 @@ export const usePdc = create<PdcStore>((set, get) => ({
         after: { reference: posting.txn.reference, type: posting.txn.type, amount: posting.txn.amount },
         reason: opts.reason,
         description: `${posting.txn.type} ${posting.txn.reference}`,
-      });
+      }, get().settings.businessName || 'user'));
+      await w.save();
       return true;
     } catch (e) {
       toast.error(`Save failed: ${(e as Error).message}`);
@@ -803,9 +804,10 @@ export const usePdc = create<PdcStore>((set, get) => ({
 
     set({ saving: true });
     try {
-      // Record what is about to disappear BEFORE deleting, so the audit trail
-      // still explains it afterwards.
-      await get().logAudit({
+      // Everything goes in one go — the audit line that explains the delete,
+      // the entry, its lines and its cheque — so nothing is left half-removed.
+      const w = writeSet(workspace);
+      w.set('pdcAudit', auditRecord({
         action: 'delete',
         entity: 'transaction',
         entityId: txnId,
@@ -819,31 +821,28 @@ export const usePdc = create<PdcStore>((set, get) => ({
         },
         reason,
         description: `Deleted ${txn.type} ${txn.reference}`,
-      });
+      }, get().settings.businessName || 'user'));
 
-      // Header first: the row vanishes from the register immediately, so a
-      // failure part-way through can never show an entry whose money effect
-      // has already gone.
-      await removeDoc(workspace, 'pdcTransactions', txnId);
+      w.remove('pdcTransactions', txnId);
       for (const line of s.ledger.filter((l) => l.txnId === txnId)) {
-        await removeDoc(workspace, 'pdcLedger', line.id);
+        w.remove('pdcLedger', line.id);
       }
       if (cheque && isCreatingEntry) {
         // This entry brought the cheque into existence — remove it and its
         // whole history.
         for (const m of s.movements.filter((mv) => mv.chequeId === cheque.id)) {
-          await removeDoc(workspace, 'pdcMovements', m.id);
+          w.remove('pdcMovements', m.id);
         }
-        await removeDoc(workspace, 'pdcCheques', cheque.id);
+        w.remove('pdcCheques', cheque.id);
       } else if (cheque) {
         // A later action on an existing cheque: drop just this action's
         // movement rows, and roll the cheque back to how it was before.
         for (const m of s.movements.filter((mv) => mv.txnId === txnId)) {
-          await removeDoc(workspace, 'pdcMovements', m.id);
+          w.remove('pdcMovements', m.id);
         }
         const undone = s.movements.find((mv) => mv.txnId === txnId);
         if (undone?.fromStatus) {
-          await upsertDoc(workspace, 'pdcCheques', {
+          w.set('pdcCheques', {
             ...cheque,
             status: undone.fromStatus,
             holder: undone.fromHolder ?? cheque.holder,
@@ -851,6 +850,7 @@ export const usePdc = create<PdcStore>((set, get) => ({
           });
         }
       }
+      await w.save();
       toast.success(`Deleted ${txn.reference}`);
       return true;
     } catch (e) {
@@ -928,7 +928,10 @@ export const usePdc = create<PdcStore>((set, get) => ({
 
     set({ saving: true });
     try {
-      await get().logAudit({
+      // The correction is saved in one go — never half the old entry and
+      // half the new one.
+      const w = writeSet(workspace);
+      w.set('pdcAudit', auditRecord({
         action: 'edit',
         entity: 'transaction',
         entityId: txn.id,
@@ -945,38 +948,34 @@ export const usePdc = create<PdcStore>((set, get) => ({
         },
         reason,
         description: `${original.reference} edited`,
-      });
+      }, get().settings.businessName || 'user'));
 
-      // Write the corrected lines BEFORE removing the old ones, so a failure
-      // midway leaves the entry over-stated rather than silently free of any
-      // money effect — an obvious wrong number beats an invisible one.
-      for (const line of lines) {
-        await upsertDoc(workspace, 'pdcLedger', line);
-      }
+      for (const line of lines) w.set('pdcLedger', line);
       const keep = new Set(lines.map((l) => l.id));
       for (const old of s.ledger.filter((l) => l.txnId === txnId && !keep.has(l.id))) {
-        await removeDoc(workspace, 'pdcLedger', old.id);
+        w.remove('pdcLedger', old.id);
       }
 
       if (cheque) {
-        await upsertDoc(workspace, 'pdcCheques', cheque);
+        w.set('pdcCheques', cheque);
       } else if (oldChequeId) {
         // Switched away from a cheque: its record and history go with it.
         for (const m of s.movements.filter((mv) => mv.chequeId === oldChequeId)) {
-          await removeDoc(workspace, 'pdcMovements', m.id);
+          w.remove('pdcMovements', m.id);
         }
-        await removeDoc(workspace, 'pdcCheques', oldChequeId);
+        w.remove('pdcCheques', oldChequeId);
       }
 
       // Movements only for a cheque created fresh by this edit; an existing
       // cheque keeps the timeline it already has.
       if (cheque && !oldChequeId) {
         for (const m of corrected.movements) {
-          await upsertDoc(workspace, 'pdcMovements', { ...m, chequeId: cheque.id });
+          w.set('pdcMovements', { ...m, chequeId: cheque.id });
         }
       }
 
-      await upsertDoc(workspace, 'pdcTransactions', txn);
+      w.set('pdcTransactions', txn);
+      await w.save();
 
       toast.success(`${original.reference} updated`);
       return true;
@@ -1067,13 +1066,7 @@ export const usePdc = create<PdcStore>((set, get) => ({
   async logAudit(entry) {
     const workspace = get().uidRef;
     if (!workspace) return;
-    const rec: PdcAuditLog = {
-      id: uid(),
-      at: now(),
-      date: todayISO(),
-      user: get().settings.businessName || 'user',
-      ...entry,
-    };
+    const rec = auditRecord(entry, get().settings.businessName || 'user');
     await upsertDoc(workspace, 'pdcAudit', rec);
   },
 }));

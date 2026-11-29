@@ -10,7 +10,10 @@ import {
   setDoc,
   deleteDoc,
   getDocs,
+  getDocFromCache,
   writeBatch,
+  type DocumentReference,
+  type WriteBatch,
 } from 'firebase/firestore';
 import { db, USE_MOCK } from './config';
 import { mockDb } from './mock';
@@ -66,24 +69,50 @@ function stripUndefined<T>(obj: T): T {
 }
 
 /**
- * Firestore applies a write to the on-device cache at once; the promise only
- * settles when the SERVER has it. Offline that is not until the connection
- * returns, so waiting would freeze every save. Wait for the server only while
- * online, and never more than a few seconds — the entry is already safe on the
- * device and syncs by itself.
+ * Offline-first saving. Firestore's write promise settles only when the SERVER
+ * has the data — with no internet, never — so a save must not wait on it.
+ * What a save does wait for is the DEVICE: `confirm` reads the record back
+ * from the on-device store, and Firestore runs that read only after the write
+ * has been stored, so an entry is never lost by closing the app straight after
+ * saving. Syncing to the cloud then happens by itself, quietly.
  */
-let stalled = false;
-export async function settleWrite(write: Promise<void>, waitMs = 4000): Promise<void> {
-  write.then(() => { stalled = false; }, (e) => console.error('Firestore write failed', e));
-  const online = typeof navigator === 'undefined' || navigator.onLine;
-  if (!online || stalled) return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<'timeout'>((r) => { timer = setTimeout(() => r('timeout'), waitMs); });
-  // A real rejection (say, a permissions error) still reaches the caller.
-  const result = await Promise.race([write.then(() => 'ok' as const), timeout]);
-  clearTimeout(timer);
-  // The connection has gone quiet: stop waiting on later writes until one gets through.
-  if (result === 'timeout') stalled = true;
+export async function afterWrite(write: Promise<void>, confirm: () => Promise<unknown>): Promise<void> {
+  write.catch((e) => console.error('Firestore write failed', e));
+  await confirm().catch(() => {});
+}
+const storedOnDevice = (ref: DocumentReference) => () => getDocFromCache(ref);
+
+/**
+ * Writes that belong together — an entry's ledger lines, its cheque, the entry
+ * itself and its audit line — collected and saved in ONE batch: all saved or
+ * none, so a half-saved entry can never reach the books. Each save gets its
+ * own collector, so two saves never mix.
+ */
+export function writeSet(uid: string) {
+  const ops: Array<{ ref: DocumentReference; apply: (b: WriteBatch) => void }> = [];
+  return {
+    set<T extends { id: string }>(name: CollectionName, data: T) {
+      if (USE_MOCK) { ops.push({ ref: null as any, apply: () => mockDb.set(uid, name, data as any) }); return; }
+      const ref = doc(db!, 'users', uid, name, data.id);
+      const clean = stripUndefined(data) as any;
+      ops.push({ ref, apply: (b) => b.set(ref, clean, { merge: true }) });
+    },
+    remove(name: CollectionName, id: string) {
+      if (USE_MOCK) { ops.push({ ref: null as any, apply: () => mockDb.remove(uid, name, id) }); return; }
+      const ref = doc(db!, 'users', uid, name, id);
+      ops.push({ ref, apply: (b) => b.delete(ref) });
+    },
+    /** Firestore caps a batch at 500 writes; only a very large set goes in parts. */
+    async save() {
+      if (USE_MOCK) { ops.forEach((o) => o.apply(null as any)); return; }
+      for (let i = 0; i < ops.length; i += 450) {
+        const part = ops.slice(i, i + 450);
+        const batch = writeBatch(db!);
+        part.forEach((o) => o.apply(batch));
+        await afterWrite(batch.commit(), storedOnDevice(part[part.length - 1].ref));
+      }
+    },
+  };
 }
 
 export function subscribeCollection<T>(
@@ -108,7 +137,8 @@ export async function upsertDoc<T extends { id: string }>(
     mockDb.set(uid, name, data as any);
     return;
   }
-  await settleWrite(setDoc(doc(db!, 'users', uid, name, data.id), stripUndefined(data) as any, { merge: true }));
+  const ref = doc(db!, 'users', uid, name, data.id);
+  await afterWrite(setDoc(ref, stripUndefined(data) as any, { merge: true }), storedOnDevice(ref));
 }
 
 export async function removeDoc(
@@ -120,7 +150,8 @@ export async function removeDoc(
     mockDb.remove(uid, name, id);
     return;
   }
-  await settleWrite(deleteDoc(doc(db!, 'users', uid, name, id)));
+  const ref = doc(db!, 'users', uid, name, id);
+  await afterWrite(deleteDoc(ref), storedOnDevice(ref));
 }
 
 export async function listOnce<T>(uid: string, name: CollectionName): Promise<T[]> {
@@ -142,9 +173,11 @@ export async function bulkUpsert<T extends { id: string }>(
   // Firestore batches cap at 500 ops.
   for (let i = 0; i < rows.length; i += 450) {
     const batch = writeBatch(db!);
+    let last!: DocumentReference;
     rows.slice(i, i + 450).forEach((r) => {
-      batch.set(doc(db!, 'users', uid, name, r.id), stripUndefined(r) as any, { merge: true });
+      last = doc(db!, 'users', uid, name, r.id);
+      batch.set(last, stripUndefined(r) as any, { merge: true });
     });
-    await settleWrite(batch.commit());
+    await afterWrite(batch.commit(), storedOnDevice(last));
   }
 }

@@ -44,3 +44,16 @@
 .toast-error { border-left: 3px solid var(--red); }
 .toast-info { border-left: 3px solid var(--blue); }
 .toast-warning { border-left: 3px solid var(--orange); }
+
+/* Phones: the stack sat over a form's Save button, so the next tap only
+   closed the message. Show it at the top and let taps pass straight through. */
+@media (max-width: 640px) {
+  .toast-stack {
+    top: 10px;
+    bottom: auto;
+    left: 10px;
+    right: 10px;
+    max-width: none;
+    pointer-events: none;
+  }
+}
