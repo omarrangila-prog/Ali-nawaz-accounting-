@@ -7,6 +7,7 @@ import { ConfirmDialog } from '../ui/Modal';
 import { useShortcuts } from '@/hooks/useShortcuts';
 import { useFormGuard } from '@/store/formGuard';
 import { MISCONFIGURED_PROD } from '@/firebase/config';
+import { OfflineNotice } from './OfflineNotice';
 import './appshell.css';
 
 export function AppShell() {
@@ -96,6 +97,7 @@ export function AppShell() {
             (Vercel → Settings → Environment Variables) and <strong>redeploy</strong>.
           </div>
         )}
+        <OfflineNotice />
         <main className="content">
           <Outlet />
         </main>

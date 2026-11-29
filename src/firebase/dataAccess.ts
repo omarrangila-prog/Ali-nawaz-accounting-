@@ -65,6 +65,27 @@ function stripUndefined<T>(obj: T): T {
   return obj;
 }
 
+/**
+ * Firestore applies a write to the on-device cache at once; the promise only
+ * settles when the SERVER has it. Offline that is not until the connection
+ * returns, so waiting would freeze every save. Wait for the server only while
+ * online, and never more than a few seconds — the entry is already safe on the
+ * device and syncs by itself.
+ */
+let stalled = false;
+export async function settleWrite(write: Promise<void>, waitMs = 4000): Promise<void> {
+  write.then(() => { stalled = false; }, (e) => console.error('Firestore write failed', e));
+  const online = typeof navigator === 'undefined' || navigator.onLine;
+  if (!online || stalled) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<'timeout'>((r) => { timer = setTimeout(() => r('timeout'), waitMs); });
+  // A real rejection (say, a permissions error) still reaches the caller.
+  const result = await Promise.race([write.then(() => 'ok' as const), timeout]);
+  clearTimeout(timer);
+  // The connection has gone quiet: stop waiting on later writes until one gets through.
+  if (result === 'timeout') stalled = true;
+}
+
 export function subscribeCollection<T>(
   uid: string,
   name: CollectionName,
@@ -87,7 +108,7 @@ export async function upsertDoc<T extends { id: string }>(
     mockDb.set(uid, name, data as any);
     return;
   }
-  await setDoc(doc(db!, 'users', uid, name, data.id), stripUndefined(data) as any, { merge: true });
+  await settleWrite(setDoc(doc(db!, 'users', uid, name, data.id), stripUndefined(data) as any, { merge: true }));
 }
 
 export async function removeDoc(
@@ -99,7 +120,7 @@ export async function removeDoc(
     mockDb.remove(uid, name, id);
     return;
   }
-  await deleteDoc(doc(db!, 'users', uid, name, id));
+  await settleWrite(deleteDoc(doc(db!, 'users', uid, name, id)));
 }
 
 export async function listOnce<T>(uid: string, name: CollectionName): Promise<T[]> {
@@ -124,6 +145,6 @@ export async function bulkUpsert<T extends { id: string }>(
     rows.slice(i, i + 450).forEach((r) => {
       batch.set(doc(db!, 'users', uid, name, r.id), stripUndefined(r) as any, { merge: true });
     });
-    await batch.commit();
+    await settleWrite(batch.commit());
   }
 }
