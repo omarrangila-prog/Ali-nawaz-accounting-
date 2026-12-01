@@ -6,6 +6,7 @@
  * balance a different way (spec §31.11, §31.12).
  */
 
+import { byId } from './utils';
 import type {
   AccountRef,
   Cheque,
@@ -32,9 +33,14 @@ import { round2 } from '@/lib/utils';
  * as well would apply the correction twice and leave the running balance
  * showing minus the amount when the true figure is nil.
  */
-export function fundsDelta(data: PdcDataSet, txn: PdcTransaction): number {
+export function fundsDelta(
+  data: PdcDataSet,
+  txn: PdcTransaction,
+  /** This entry's own lines, when the caller has them grouped already (much faster on a long book). */
+  lines: PdcLedgerEntry[] = data.ledger
+): number {
   let delta = 0;
-  for (const l of data.ledger) {
+  for (const l of lines) {
     if (l.txnId !== txn.id) continue;
     // Only real money counts — nominal (P&L) and cheque-custody accounts don't.
     if (isFundsAccount(l.account)) delta += l.debit - l.credit;
@@ -76,7 +82,7 @@ function accountLabel(
 ): string {
   if (account.kind === 'party') return partyName(data, account.id) || '—';
   if (account.kind === 'bank') return bankAccountLabel(data.banks, data.bankAccounts, account.id) || '—';
-  if (account.kind === 'ledger') return data.ledgers.find((l) => l.id === account.id)?.name ?? '—';
+  if (account.kind === 'ledger') return byId(data.ledgers).get(account.id)?.name ?? '—';
 
   const custody = /^(PDCI?):(.+)$/.exec(account.id);
   if (custody) {
@@ -193,9 +199,9 @@ export function paymentMethodOf(
 
   // A cheque entry is a cheque, whatever else is set.
   if (txn.chequeId) {
-    const cheque = data.cheques.find((c) => c.id === txn.chequeId);
+    const cheque = byId(data.cheques).get(txn.chequeId);
     const drawer = cheque
-      ? data.banks.find((b) => b.id === cheque.bankId)?.name ?? ''
+      ? byId(data.banks).get(cheque.bankId)?.name ?? ''
       : '';
     return { method: 'Cheque', bankName: bankName || drawer };
   }
@@ -246,13 +252,16 @@ export function paymentMethodOf(
  */
 export function txnTotals(
   data: PdcDataSet,
-  txnId: string
+  txnId: string,
+  /** This entry's own lines, when the caller has them grouped already (much faster on a long book). */
+  lines: PdcLedgerEntry[] = data.ledger,
+  txn?: PdcTransaction
 ): { debit: number; credit: number } {
   let funds = 0;
   let party = 0;
   let fundsIn = 0;
   let fundsOut = 0;
-  for (const l of data.ledger) {
+  for (const l of lines) {
     if (l.txnId !== txnId) continue;
     if (isFundsAccount(l.account)) {
       funds += l.debit - l.credit;
@@ -263,7 +272,7 @@ export function txnTotals(
   // Money that came in from one party and went straight out to another: show
   // both the cash in and the cash out, rather than a net of nothing.
   if (funds === 0 && party === 0 && fundsIn > 0 && fundsIn === fundsOut
-      && data.transactions.find((t) => t.id === txnId)?.otherPartyId) {
+      && (txn ?? byId(data.transactions).get(txnId))?.otherPartyId) {
     return { debit: round2(fundsIn), credit: round2(fundsOut) };
   }
   const net = funds !== 0 ? funds : party;
@@ -290,10 +299,11 @@ export function buildRegister(data: PdcDataSet): RegisterRow[] {
   // column disagree with the "Total Money" card by exactly that amount.
   let running = data.bankAccounts.reduce((sum, a) => sum + a.openingBalance, 0);
   const rows: RegisterRow[] = chrono.map((txn) => {
-    running += fundsDelta(data, txn);
-    const { debit, credit } = txnTotals(data, txn.id);
+    const lines = byTxn.get(txn.id) ?? [];
+    running += fundsDelta(data, txn, lines);
+    const { debit, credit } = txnTotals(data, txn.id, lines, txn);
     const cheque = txn.chequeId ? chequeById.get(txn.chequeId) : undefined;
-    const flow = txnFlow(data, txn, byTxn.get(txn.id) ?? [], chequeById);
+    const flow = txnFlow(data, txn, lines, chequeById);
     return {
       txn,
       debit,
@@ -722,7 +732,7 @@ export function buildPartyLedger(
   data: PdcDataSet,
   partyId: string
 ): { rows: PartyLedgerRow[]; balance: number } {
-  const party = data.parties.find((p) => p.id === partyId);
+  const party = byId(data.parties).get(partyId);
   const entries = data.ledger
     .filter((l) => l.account.kind === 'party' && l.account.id === partyId)
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
@@ -754,7 +764,7 @@ export function buildBankLedger(
   data: PdcDataSet,
   bankAccountId: string
 ): { rows: PartyLedgerRow[]; balance: number } {
-  const account = data.bankAccounts.find((a) => a.id === bankAccountId);
+  const account = byId(data.bankAccounts).get(bankAccountId);
   const entries = data.ledger
     .filter((l) => l.account.kind === 'bank' && l.account.id === bankAccountId)
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
@@ -904,7 +914,7 @@ export function buildChequeRows(
     .map((cheque) => ({
       cheque,
       partyName: partyName(data, cheque.partyId),
-      bankName: data.banks.find((b) => b.id === cheque.bankId)?.name ?? '—',
+      bankName: byId(data.banks).get(cheque.bankId)?.name ?? '—',
       holderLabel: holderLabel(data, cheque.holder),
       daysToDue: daysBetween(today, cheque.chequeDate),
       remaining: round2(cheque.amount - (cheque.allocatedAmount || 0)),

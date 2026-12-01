@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Icon, type IconName } from '@/components/ui/Icon';
@@ -76,6 +77,9 @@ const ENTRY_GROUPS: Array<{ label: string; buttons: EntryButton[] }> = [
     ],
   },
 ]
+
+/** How many Cash Book rows are drawn before "Show more". */
+const ROWS_AT_A_TIME = 200;
 
 export function PdcCashbook() {
   const store = usePdc();
@@ -258,11 +262,29 @@ export function PdcCashbook() {
     };
   }, [shown, selected, selParty, navigate]);
 
+  /**
+   * Draw the newest rows first and the rest on request: drawing all ~3,000
+   * rows at once froze the page for seconds on every change. Totals, cards and
+   * search still cover every entry — only the drawing is held back.
+   */
+  const [limit, setLimit] = useState(ROWS_AT_A_TIME);
+  useEffect(() => { setLimit(ROWS_AT_A_TIME); }, [filters]);
+  // Moving the selection past the drawn rows (↓, PageDown, End) draws more.
+  useEffect(() => {
+    if (selected >= limit) setLimit(Math.ceil((selected + 1) / ROWS_AT_A_TIME) * ROWS_AT_A_TIME);
+  }, [selected, limit]);
+  // A printout of this page still carries every row.
+  useEffect(() => {
+    const all = () => flushSync(() => setLimit(Infinity));
+    window.addEventListener('beforeprint', all);
+    return () => window.removeEventListener('beforeprint', all);
+  }, []);
+
   // Keep the selected row in view (spec §3).
   useEffect(() => {
     if (selected < 0) return;
     tableRef.current?.querySelector('tr.row-selected')?.scrollIntoView({ block: 'nearest' });
-  }, [selected]);
+  }, [selected, limit]);
 
   // Clamp the selection when filtering shrinks the list.
   useEffect(() => {
@@ -686,7 +708,7 @@ export function PdcCashbook() {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((row, idx) => {
+                {shown.slice(0, limit).map((row, idx) => {
                   const { txn, cheque } = row;
                   return (
                     <tr
@@ -852,6 +874,15 @@ export function PdcCashbook() {
                 </tr>
               </tfoot>
             </table>
+            {shown.length > limit && (
+              <div className="pdc-show-more no-print">
+                <span className="faint">
+                  Showing the newest {formatNumber(limit)} of {formatNumber(shown.length)}
+                </span>
+                <button className="btn btn-sm" onClick={() => setLimit((l) => l + 500)}>Show 500 more</button>
+                <button className="btn btn-sm btn-ghost" onClick={() => setLimit(Infinity)}>Show all</button>
+              </div>
+            )}
           </div>
         )}
       </div>

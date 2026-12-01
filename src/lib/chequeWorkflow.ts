@@ -10,6 +10,7 @@
  * holder, status and allocation change, and a movement row records the hop.
  */
 
+import { byId } from './utils';
 import type {
   Cheque,
   ChequeHolder,
@@ -153,7 +154,7 @@ export function buildChequeTransfer(
   data: PdcDataSet,
   input: ChequeTransferInput
 ): WorkflowResult | { error: string } {
-  const cheque = data.cheques.find((c) => c.id === input.chequeId);
+  const cheque = byId(data.cheques).get(input.chequeId);
   if (!cheque) return { error: 'Cheque not found.' };
   if (cheque.direction !== 'received') {
     return { error: 'Only a received cheque can be endorsed to another party.' };
@@ -193,7 +194,7 @@ export function buildChequeTransfer(
     description: input.description,
   });
 
-  const toName = data.parties.find((p) => p.id === input.toPartyId)?.name ?? 'party';
+  const toName = byId(data.parties).get(input.toPartyId)?.name ?? 'party';
   const desc =
     input.description || `Cheque ${cheque.chequeNumber} endorsed to ${toName}`;
 
@@ -265,7 +266,7 @@ export function buildChequeDeposit(
   data: PdcDataSet,
   input: DepositInput
 ): WorkflowResult | { error: string } {
-  const cheque = data.cheques.find((c) => c.id === input.chequeId);
+  const cheque = byId(data.cheques).get(input.chequeId);
   if (!cheque) return { error: 'Cheque not found.' };
   if (cheque.direction !== 'received') {
     return { error: 'Only a received cheque can be deposited.' };
@@ -331,7 +332,7 @@ export function buildChequeClear(
   data: PdcDataSet,
   input: ClearInput
 ): WorkflowResult | { error: string } {
-  const cheque = data.cheques.find((c) => c.id === input.chequeId);
+  const cheque = byId(data.cheques).get(input.chequeId);
   if (!cheque) return { error: 'Cheque not found.' };
   const err = validateStatusChange(cheque, 'cleared');
   if (err) return { error: err };
@@ -430,7 +431,7 @@ export function buildChequeToCash(
   data: PdcDataSet,
   input: ChequeToCashInput
 ): WorkflowResult | { error: string } {
-  const cheque = data.cheques.find((c) => c.id === input.chequeId);
+  const cheque = byId(data.cheques).get(input.chequeId);
   if (!cheque) return { error: 'Cheque not found.' };
 
   // Only a cheque WE hold can become our cash. An issued cheque is money we
@@ -530,7 +531,7 @@ export function buildChequeBounce(
   data: PdcDataSet,
   input: BounceInput
 ): WorkflowResult | { error: string } {
-  const cheque = data.cheques.find((c) => c.id === input.chequeId);
+  const cheque = byId(data.cheques).get(input.chequeId);
   if (!cheque) return { error: 'Cheque not found.' };
   const err = validateStatusChange(cheque, 'bounced');
   if (err) return { error: err };
@@ -612,7 +613,7 @@ export function buildChequeReturn(
   data: PdcDataSet,
   input: ReturnInput
 ): WorkflowResult | { error: string } {
-  const cheque = data.cheques.find((c) => c.id === input.chequeId);
+  const cheque = byId(data.cheques).get(input.chequeId);
   if (!cheque) return { error: 'Cheque not found.' };
   const err = validateStatusChange(cheque, 'returned');
   if (err) return { error: err };
@@ -689,8 +690,8 @@ export function linkReplacement(
   data: PdcDataSet,
   input: ReplacementLink
 ): { original: Cheque; replacement: Cheque; movements: ChequeMovement[] } | { error: string } {
-  const original = data.cheques.find((c) => c.id === input.originalChequeId);
-  const replacement = data.cheques.find((c) => c.id === input.replacementChequeId);
+  const original = byId(data.cheques).get(input.originalChequeId);
+  const replacement = byId(data.cheques).get(input.replacementChequeId);
   if (!original) return { error: 'Original cheque not found.' };
   if (!replacement) return { error: 'Replacement cheque not found.' };
   if (original.id === replacement.id) {
@@ -733,7 +734,7 @@ export function buildReversal(
   date: ISODate,
   reason?: string
 ): { txn: PdcTransaction; lines: PdcLedgerEntry[] } | { error: string } {
-  const original = data.transactions.find((t) => t.id === txnId);
+  const original = byId(data.transactions).get(txnId);
   if (!original) return { error: 'Transaction not found.' };
   if (original.reversed) return { error: 'This transaction has already been reversed.' };
   if (original.type === 'Reversal') return { error: 'A reversal cannot itself be reversed.' };

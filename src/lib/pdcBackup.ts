@@ -22,7 +22,7 @@ import {
   computeSummary, holderLabel, partyBalances, partyName, balanceLabel,
 } from './pdcEngine';
 import { buildRegister } from './pdcRegister';
-import { formatDate, todayISO } from './utils';
+import { formatDate, todayISO, byId } from './utils';
 
 /** Bumped whenever the shape changes, so a restore can refuse a newer file. */
 export const BACKUP_VERSION = 1;
@@ -240,7 +240,7 @@ export function exportExcel(data: PdcDataSet): string {
           c.date, c.chequeDate, c.chequeNumber,
           c.direction === 'received' ? 'In' : 'Out',
           partyName(data, c.partyId),
-          data.banks.find((b) => b.id === c.bankId)?.name ?? '',
+          byId(data.banks).get(c.bankId)?.name ?? '',
           money(c.amount), money(c.allocatedAmount || 0), c.status,
           holderLabel(data, c.holder), c.bounceReason ?? '',
         ]),
@@ -261,7 +261,7 @@ export function exportExcel(data: PdcDataSet): string {
           return [
             p.name, money(p.openingBalance), money(Math.abs(bal)), balanceLabel(bal),
             (p.ledgerIds ?? [])
-              .map((id) => data.ledgers.find((l) => l.id === id)?.name)
+              .map((id) => byId(data.ledgers).get(id)?.name)
               .filter(Boolean).join(', '),
             p.notes ?? '', p.active ? 'Yes' : 'No',
           ];
@@ -294,7 +294,7 @@ export function exportExcel(data: PdcDataSet): string {
     rows: [
       ['Bank', 'Account', 'Account #', 'Branch', 'Opening', 'Balance'],
       ...data.bankAccounts.map((a) => [
-        data.banks.find((b) => b.id === a.bankId)?.name ?? '',
+        byId(data.banks).get(a.bankId)?.name ?? '',
         a.title, a.accountNumber ?? '', a.branch ?? '',
         money(a.openingBalance), money(bankBals.get(a.id) ?? 0),
       ]),
@@ -306,7 +306,7 @@ export function exportExcel(data: PdcDataSet): string {
     switch (l.account.kind) {
       case 'party': return partyName(data, l.account.id);
       case 'bank': return bankAccountLabel(data.banks, data.bankAccounts, l.account.id);
-      case 'ledger': return data.ledgers.find((x) => x.id === l.account.id)?.name ?? l.account.id;
+      case 'ledger': return byId(data.ledgers).get(l.account.id)?.name ?? l.account.id;
       case 'cash':
         if (l.account.id === 'CASH') return 'Cash in Hand';
         if (l.account.id === 'ADJ') return 'Adjustments';

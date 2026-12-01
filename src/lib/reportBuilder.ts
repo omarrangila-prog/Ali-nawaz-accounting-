@@ -19,7 +19,7 @@ import {
 } from './accounting';
 import { buildReportPdf, money, type PdfSection, type PdfSummaryCard } from './exportPdf';
 import { exportWorkbook, type Sheet } from './exportExcel';
-import { formatDate, formatNumber, monthName, round2 } from './utils';
+import { formatDate, formatNumber, monthName, round2, byId } from './utils';
 
 /**
  * Strict alphabetical (A→Z) sort by party name, case-insensitive so "ali" and
@@ -59,7 +59,7 @@ const C = {
 };
 
 function partyName(data: DataSet, id: string): string {
-  return data.parties.find((p) => p.id === id)?.name ?? '—';
+  return byId(data.parties).get(id)?.name ?? '—';
 }
 function bondName(data: DataSet, id: string): string {
   return data.bondTypes.find((b) => b.id === id)?.name ?? '—';
@@ -366,7 +366,7 @@ export function buildReportDoc(
   which: 'all' | ReportId = 'all',
   onlyPartyId?: string,
 ) {
-  const partyName = onlyPartyId ? data.parties.find((p) => p.id === onlyPartyId)?.name : undefined;
+  const partyName = onlyPartyId ? byId(data.parties).get(onlyPartyId)?.name : undefined;
   return buildReportPdf({
     title: partyName ? `${partyName} — Ledger` : which === 'all' ? 'Monthly Report' : reportTitle(which),
     settings,

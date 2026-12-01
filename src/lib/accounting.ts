@@ -26,7 +26,7 @@ import type {
   StockAdjustment,
   PartyAdjustment,
 } from '@/types';
-import { formatDate, formatNumber, round2 } from './utils';
+import { formatDate, formatNumber, round2, byId } from './utils';
 
 export interface DataSet {
   parties: Party[];
@@ -709,7 +709,7 @@ export function computeFileBalance(opening: OpeningBalances | null | undefined):
 /** Party display name (falls back to "Cash" when no party is attached). */
 function nameOfParty(data: DataSet, id: string | undefined): string {
   if (!id) return 'Cash';
-  return data.parties.find((p) => p.id === id)?.name ?? 'Cash';
+  return byId(data.parties).get(id)?.name ?? 'Cash';
 }
 /** Bond denomination label, e.g. "Rs. 100 Prize Bonds". */
 function nameOfBond(data: DataSet, id: string): string {
@@ -718,7 +718,7 @@ function nameOfBond(data: DataSet, id: string): string {
 }
 /** "… from X" / "… to X"; omits the party phrase for cash-only entries. */
 function withParty(prefix: string, data: DataSet, id: string | undefined): string {
-  if (!id || !data.parties.find((p) => p.id === id)) return '';
+  if (!id || !byId(data.parties).get(id)) return '';
   return ` ${prefix} ${nameOfParty(data, id)}`;
 }
 
@@ -737,7 +737,7 @@ export function describeSale(data: DataSet, s: Sale): string {
 }
 export function describeCash(data: DataSet, c: CashTransaction): string {
   if (c.note?.trim()) return c.note.trim();
-  const hasParty = c.partyId && data.parties.find((p) => p.id === c.partyId);
+  const hasParty = c.partyId && byId(data.parties).get(c.partyId);
   if (c.direction === 'received') return hasParty ? `Received payment from ${nameOfParty(data, c.partyId)}` : 'Cash received';
   return hasParty ? `Payment made to ${nameOfParty(data, c.partyId)}` : 'Cash paid';
 }
@@ -752,7 +752,7 @@ export function computeLedger(
   partyId: string,
   period: Period
 ): LedgerEntry[] {
-  const party = data.parties.find((p) => p.id === partyId);
+  const party = byId(data.parties).get(partyId);
   const entries: LedgerEntry[] = [];
   if (!party) return entries;
 

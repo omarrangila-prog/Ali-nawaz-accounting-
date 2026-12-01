@@ -56,23 +56,33 @@ export function monthName(m: number): string {
   return MONTHS[m - 1] ?? '';
 }
 
+/*
+ * One formatter each, made once. toLocaleString() with a locale builds a new
+ * formatter on EVERY call, which on a 2,800-row Cash Book cost about a second
+ * per screen update. Same locale and options, so the text is identical.
+ */
+const NUMBER_FMT = new Intl.NumberFormat('en-PK');
+const DATE_FMT = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const dateText = new Map<string, string>();
+
 export function formatMoney(n: number, currency = 'PKR'): string {
   const sign = n < 0 ? '-' : '';
   const v = Math.abs(Math.round(n));
-  return `${sign}${currency} ${v.toLocaleString('en-PK')}`;
+  return `${sign}${currency} ${NUMBER_FMT.format(v)}`;
 }
 
 export function formatNumber(n: number): string {
-  return Math.round(n).toLocaleString('en-PK');
+  return NUMBER_FMT.format(Math.round(n));
 }
 
 export function formatDate(iso: ISODate): string {
-  const d = new Date(iso + 'T00:00:00');
-  return d.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  let text = dateText.get(iso);
+  if (text === undefined) {
+    text = DATE_FMT.format(new Date(iso + 'T00:00:00'));
+    if (dateText.size > 20000) dateText.clear();
+    dateText.set(iso, text);
+  }
+  return text;
 }
 
 export function clampPositive(n: number): number {
@@ -118,4 +128,21 @@ export function shiftDateToPeriod(dateISO: ISODate, target: Period): ISODate {
   const lastDay = new Date(target.year, target.month, 0).getDate();
   const d = Math.min(day, lastDay);
   return `${target.year}-${String(target.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/**
+ * Look a record up by id without searching the whole list each time. The
+ * table is built once per list and reused until the list itself is replaced
+ * (every data change gives a new list), so it is never out of date.
+ */
+export interface IdLookup<T> { get(id: string | null | undefined): T | undefined }
+const idTables = new WeakMap<readonly { id: string }[], IdLookup<unknown>>();
+export function byId<T extends { id: string }>(list: readonly T[]): IdLookup<T> {
+  let table = idTables.get(list) as IdLookup<T> | undefined;
+  if (!table) {
+    const map = new Map(list.map((x) => [x.id, x]));
+    table = { get: (id) => (id == null ? undefined : map.get(id)) };
+    idTables.set(list, table);
+  }
+  return table;
 }

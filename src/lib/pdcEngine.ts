@@ -12,6 +12,7 @@
  *   • one physical cheque is ever only one cheque record
  */
 
+import { byId } from './utils';
 import type {
   AccountRef,
   Bank,
@@ -259,11 +260,11 @@ function sameAccount(a: AccountRef, b: AccountRef): boolean {
 export function accountBalance(data: PdcDataSet, account: AccountRef): number {
   let bal = 0;
   if (account.kind === 'party') {
-    bal = data.parties.find((p) => p.id === account.id)?.openingBalance ?? 0;
+    bal = byId(data.parties).get(account.id)?.openingBalance ?? 0;
   } else if (account.kind === 'bank') {
-    bal = data.bankAccounts.find((a) => a.id === account.id)?.openingBalance ?? 0;
+    bal = byId(data.bankAccounts).get(account.id)?.openingBalance ?? 0;
   } else if (account.kind === 'ledger') {
-    bal = data.ledgers.find((l) => l.id === account.id)?.openingBalance ?? 0;
+    bal = byId(data.ledgers).get(account.id)?.openingBalance ?? 0;
   }
   for (const e of data.ledger) {
     if (sameAccount(e.account, account)) bal += e.debit - e.credit;
@@ -303,7 +304,7 @@ export function ledgerOwnBalances(data: PdcDataSet): Map<string, number> {
  * `shared` and names the other ledgers involved.
  */
 export function buildLedgerView(data: PdcDataSet, ledgerId: string): LedgerView | null {
-  const ledger = data.ledgers.find((l) => l.id === ledgerId);
+  const ledger = byId(data.ledgers).get(ledgerId);
   if (!ledger) return null;
 
   const balances = partyBalances(data);
@@ -320,7 +321,7 @@ export function buildLedgerView(data: PdcDataSet, ledgerId: string): LedgerView 
       balance: balances.get(party.id) ?? 0,
       shared: others.length > 0,
       sharedWith: others
-        .map((id) => data.ledgers.find((l) => l.id === id)?.name)
+        .map((id) => byId(data.ledgers).get(id)?.name)
         .filter((n): n is string => !!n),
     };
   });
@@ -520,7 +521,7 @@ export function ledgerDeleteImpact(data: PdcDataSet, ledgerId: string): DeleteIm
 /** Display name for a named ledger. */
 export function ledgerName(data: PdcDataSet, id?: string): string {
   if (!id) return '';
-  return data.ledgers.find((l) => l.id === id)?.name ?? '—';
+  return byId(data.ledgers).get(id)?.name ?? '—';
 }
 
 /** Every bank account's balance in one pass. */
@@ -879,7 +880,7 @@ export interface PdcIssuedInput {
  */
 export function buildPdcIssued(data: PdcDataSet, input: PdcIssuedInput): Posting {
   const amount = round2(input.amount);
-  const account = data.bankAccounts.find((a) => a.id === input.bankAccountId);
+  const account = byId(data.bankAccounts).get(input.bankAccountId);
   const txn = makeTxn(data, 'PDC Issued', input.date, amount, {
     partyId: input.partyId,
     fromBankAccountId: input.bankAccountId,
@@ -1037,8 +1038,8 @@ function passThrough(
 ): Posting {
   const amount = round2(input.amount);
   txn.otherPartyId = input.otherPartyId;
-  const from = data.parties.find((p) => p.id === fromPartyId)?.name ?? 'party';
-  const to = data.parties.find((p) => p.id === toPartyId)?.name ?? 'party';
+  const from = byId(data.parties).get(fromPartyId)?.name ?? 'party';
+  const to = byId(data.parties).get(toPartyId)?.name ?? 'party';
   // Plain words, no arrow: printed PDFs have no arrow glyph.
   const desc = input.description || `${input.bankAccountId ? 'Bank' : 'Cash'} from ${from} paid to ${to}`;
   if (!txn.description) txn.description = desc;
@@ -1413,8 +1414,8 @@ export function buildPartyTransfer(data: PdcDataSet, input: PartyTransferInput):
     toPartyId: input.toPartyId,
     description: input.description,
   });
-  const from = data.parties.find((p) => p.id === input.fromPartyId)?.name ?? 'party';
-  const to = data.parties.find((p) => p.id === input.toPartyId)?.name ?? 'party';
+  const from = byId(data.parties).get(input.fromPartyId)?.name ?? 'party';
+  const to = byId(data.parties).get(input.toPartyId)?.name ?? 'party';
   const desc = input.description || `Balance transfer ${from} → ${to}`;
   return {
     txn,
@@ -1461,7 +1462,7 @@ export function buildBankTransfer(data: PdcDataSet, input: BankTransferInput): P
 
 export function partyName(data: PdcDataSet, id?: string): string {
   if (!id) return '';
-  return data.parties.find((p) => p.id === id)?.name ?? '—';
+  return byId(data.parties).get(id)?.name ?? '—';
 }
 
 export function bankAccountLabel(
@@ -1470,9 +1471,9 @@ export function bankAccountLabel(
   accountId?: string
 ): string {
   if (!accountId) return '';
-  const acc = accounts.find((a) => a.id === accountId);
+  const acc = byId(accounts).get(accountId);
   if (!acc) return '—';
-  const bank = banks.find((b) => b.id === acc.bankId);
+  const bank = byId(banks).get(acc.bankId);
   return bank ? `${bank.name} — ${acc.title}` : acc.title;
 }
 

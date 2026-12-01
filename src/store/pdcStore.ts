@@ -187,6 +187,8 @@ function auditRecord(entry: Omit<PdcAuditLog, 'id' | 'at' | 'date' | 'user'>, us
   return { id: uid(), at: now(), date: todayISO(), user, ...entry };
 }
 
+let lastDataset: PdcDataSet | null = null;
+
 export const usePdc = create<PdcStore>((set, get) => ({
   uidRef: null,
   ready: false,
@@ -209,10 +211,27 @@ export const usePdc = create<PdcStore>((set, get) => ({
     set({ uidRef: workspace, ready: false });
     seededBanks = false;
 
+    // Updates that land together — the first load from the device, or the
+    // several lists one save touches — are applied as ONE change, so every
+    // page recalculates once instead of once per list.
+    let pending: Partial<PdcStore> | null = null;
+    const apply = (patch: Partial<PdcStore>) => {
+      if (!pending) {
+        pending = {};
+        setTimeout(() => {
+          const p = pending!;
+          pending = null;
+          // Never let a late update from a previous login land on another workspace.
+          if (get().uidRef === workspace) set(p as any);
+        }, 25);
+      }
+      Object.assign(pending, patch);
+    };
+
     for (const [key, coll] of Object.entries(COLLECTIONS)) {
       unsubs.push(
         subscribeCollection<any>(workspace, coll, (rows) => {
-          set({ [key]: rows } as any);
+          apply({ [key]: rows } as any);
 
           /**
            * A workspace with no banks at all seeds every Pakistani bank by
@@ -232,7 +251,7 @@ export const usePdc = create<PdcStore>((set, get) => ({
     unsubs.push(
       subscribeCollection<PdcSettings>(workspace, 'pdcSettings', (rows) => {
         const s = rows.find((r) => r.id === 'pdcSettings');
-        set({ settings: s ?? { ...DEFAULT_PDC_SETTINGS, updatedAt: now() }, ready: true });
+        apply({ settings: s ?? { ...DEFAULT_PDC_SETTINGS, updatedAt: now() }, ready: true });
       })
     );
   },
@@ -243,9 +262,20 @@ export const usePdc = create<PdcStore>((set, get) => ({
     set({ uidRef: null, ready: false });
   },
 
+  // The same object comes back until something in it actually changes, so the
+  // pages' cached calculations (useMemo on it) are reused instead of redone on
+  // every click and keystroke.
   dataset() {
     const s = get();
-    return {
+    const c = lastDataset;
+    if (
+      c && c.parties === s.parties && c.ledgers === s.ledgers && c.banks === s.banks &&
+      c.bankAccounts === s.bankAccounts && c.cheques === s.cheques &&
+      c.transactions === s.transactions && c.ledger === s.ledger &&
+      c.movements === s.movements && c.allocations === s.allocations &&
+      c.audit === s.audit && c.settings === s.settings
+    ) return c;
+    return (lastDataset = {
       parties: s.parties,
       ledgers: s.ledgers,
       banks: s.banks,
@@ -257,7 +287,7 @@ export const usePdc = create<PdcStore>((set, get) => ({
       allocations: s.allocations,
       audit: s.audit,
       settings: s.settings,
-    };
+    });
   },
 
   async commit(posting, opts = {}) {

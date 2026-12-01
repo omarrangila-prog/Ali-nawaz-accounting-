@@ -22,7 +22,7 @@ import {
   paymentsByParty, paymentsSentence,
   type PartyLedgerRow,
 } from './pdcRegister';
-import { formatDate, formatNumber, todayISO } from './utils';
+import { formatDate, formatNumber, todayISO, byId } from './utils';
 
 /** Quantity / rate for a row, or a dash — the printed book shows them blank. */
 const qtyOf = (row: { txn?: any }): string =>
@@ -156,7 +156,7 @@ export const sayMoney = (data: PdcDataSet) => (n: number): string =>
 
 /** One sentence for the top of a party's page: what was received and paid. */
 export function partySentence(data: PdcDataSet, partyId: string): string {
-  const name = data.parties.find((p) => p.id === partyId)?.name ?? 'Party';
+  const name = byId(data.parties).get(partyId)?.name ?? 'Party';
   return paymentsSentence(name, paymentsByParty(data).get(partyId), sayMoney(data));
 }
 export function bankSentence(data: PdcDataSet, label: string, balance: number): string {
@@ -173,7 +173,7 @@ export function cashSentence(data: PdcDataSet, balance: number): string {
  * date order, so the printout can be checked entry by entry.
  */
 export function partyPlainSection(data: PdcDataSet, partyId: string): PdfSection {
-  const name = data.parties.find((p) => p.id === partyId)?.name ?? 'Party';
+  const name = byId(data.parties).get(partyId)?.name ?? 'Party';
   const { received, paid } = paidAndReceived(data);
   const mine = [
     ...received.filter((p) => p.partyId === partyId).map((p) => ({ ...p, dir: 'Received' })),
@@ -192,7 +192,7 @@ export function partyPlainSection(data: PdcDataSet, partyId: string): PdfSection
     ]),
     foot: ['', '', '', '', 'Total', formatNumber(inTotal), formatNumber(outTotal),
       bal(data.ledger.filter((l) => l.account.kind === 'party' && l.account.id === partyId)
-        .reduce((s, l) => s + l.debit - l.credit, data.parties.find((p) => p.id === partyId)?.openingBalance ?? 0))],
+        .reduce((s, l) => s + l.debit - l.credit, byId(data.parties).get(partyId)?.openingBalance ?? 0))],
     numericCols: [5, 6, 7],
     colWeights: [1.1, 1, 0.8, 1, 2, 1.3, 1.3, 1.3],
   };
@@ -205,7 +205,7 @@ export function partyPlainSection(data: PdcDataSet, partyId: string): PdfSection
  * known figure exactly like the printed book — even when the opening is zero.
  */
 export function buildPartyWorksheet(data: PdcDataSet, partyId: string): jsPDF {
-  const party = data.parties.find((p) => p.id === partyId);
+  const party = byId(data.parties).get(partyId);
   const { rows } = buildPartyLedger(data, partyId);
   const opening = party?.openingBalance ?? 0;
 
@@ -242,7 +242,7 @@ export function buildPartyWorksheet(data: PdcDataSet, partyId: string): jsPDF {
  * and a running balance down the page.
  */
 export function buildBankWorksheet(data: PdcDataSet, accountId: string): jsPDF {
-  const account = data.bankAccounts.find((a) => a.id === accountId);
+  const account = byId(data.bankAccounts).get(accountId);
   const label = bankAccountLabel(data.banks, data.bankAccounts, accountId);
   const { rows } = buildBankLedger(data, accountId);
   const opening = account?.openingBalance ?? 0;

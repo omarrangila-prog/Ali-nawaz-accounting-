@@ -892,3 +892,13 @@
   font-weight: 600;
 }
 .month-stepper .chip { padding: 2px 9px; font-size: 14px; line-height: 1; }
+
+/* Under the Cash Book table when only the newest rows are drawn. */
+.pdc-show-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 12px;
+}

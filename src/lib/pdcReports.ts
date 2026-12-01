@@ -31,14 +31,14 @@ import {
   trialBalanceRows,
 } from './pdcEngine';
 import {
-  buildBankLedger, buildCashLedger, buildPartyLedger, buildRegister, fundsDelta, paidAndReceived,
+  buildBankLedger, buildCashLedger, buildPartyLedger, buildRegister, fundsDelta, linesByTxn, paidAndReceived,
   type PartyLedgerRow,
 } from './pdcRegister';
 import {
   LEDGER_COL_WEIGHTS, LEDGER_NUMERIC_COLS, ledgerHead, ledgerTable,
   bankSentence, cashSentence, partyPlainSection, partySentence,
 } from './pdcWorksheet';
-import { formatDate, formatNumber, round2, todayISO } from './utils';
+import { formatDate, formatNumber, round2, todayISO, byId } from './utils';
 
 /** Every report the module can produce (spec §23). */
 export type PdcReportId =
@@ -225,7 +225,7 @@ function chequeSection(
       formatDate(c.chequeDate),
       c.chequeNumber,
       partyName(data, c.partyId),
-      data.banks.find((b) => b.id === c.bankId)?.name ?? '—',
+      byId(data.banks).get(c.bankId)?.name ?? '—',
       m(c.amount),
       c.status,
       holderLabel(data, c.holder),
@@ -329,9 +329,10 @@ function isLive(t: PdcTransaction): boolean {
 
 function dailyTrend(data: PdcDataSet, f: PdcReportFilters): Array<{ label: string; value: number }> {
   const by = new Map<string, number>();
+  const lines = linesByTxn(data);
   for (const t of data.transactions) {
     if (!inRange(t.date, f)) continue;
-    by.set(t.date, (by.get(t.date) ?? 0) + fundsDelta(data, t));
+    by.set(t.date, (by.get(t.date) ?? 0) + fundsDelta(data, t, lines.get(t.id) ?? []));
   }
   return [...by.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -901,7 +902,7 @@ export function buildPdcReport(
           m(c.amount),
           c.bounceReason ?? '—',
           c.replacedByChequeId
-            ? data.cheques.find((x) => x.id === c.replacedByChequeId)?.chequeNumber ?? '—'
+            ? byId(data.cheques).get(c.replacedByChequeId)?.chequeNumber ?? '—'
             : '—',
         ]),
         foot: ['', '', '', 'Total', m(bounced.reduce((s, c) => s + c.amount, 0)), '', ''],
@@ -928,7 +929,7 @@ export function buildPdcReport(
         head: ['Date', 'Reference', 'Cheque #', 'From Party', 'To Party', 'Amount'],
         numericCols: [5],
         rows: moves.map((mv) => {
-          const c = data.cheques.find((x) => x.id === mv.chequeId);
+          const c = byId(data.cheques).get(mv.chequeId);
           return [
             formatDate(mv.date),
             mv.reference ?? '—',
@@ -971,7 +972,7 @@ export function buildPdcReport(
     case 'party-statement': {
       if (!f.partyId) break;
       const { rows, balance } = buildPartyLedger(data, f.partyId);
-      const p = data.parties.find((x) => x.id === f.partyId);
+      const p = byId(data.parties).get(f.partyId);
       const totDebit = rows.reduce((s, r) => s + r.entry.debit, 0);
       const totCredit = rows.reduce((s, r) => s + r.entry.credit, 0);
       kpis = [
@@ -1018,7 +1019,7 @@ export function buildPdcReport(
         { label: 'Money In', value: m(rows.reduce((s, r) => s + r.entry.debit, 0)), tone: 'green' },
         { label: 'Money Out', value: m(rows.reduce((s, r) => s + r.entry.credit, 0)), tone: 'red' },
       ];
-      const acc = data.bankAccounts.find((a) => a.id === f.bankAccountId);
+      const acc = byId(data.bankAccounts).get(f.bankAccountId);
       const { shown, opening, label: openLabel } = pageOf(rows, acc?.openingBalance ?? 0, f);
       const table = ledgerTable(data, shown, opening, openLabel);
       sections.push({
@@ -1071,12 +1072,12 @@ export function buildPdcReport(
 
     case 'daily': {
       const byDay = new Map<string, { count: number; debit: number; credit: number }>();
+      const byTxn = linesByTxn(data);
       for (const t of data.transactions) {
         if (!inRange(t.date, f)) continue;
         const cur = byDay.get(t.date) ?? { count: 0, debit: 0, credit: 0 };
         cur.count += 1;
-        for (const l of data.ledger) {
-          if (l.txnId !== t.id) continue;
+        for (const l of byTxn.get(t.id) ?? []) {
           cur.debit += l.debit;
           cur.credit += l.credit;
         }
@@ -1084,6 +1085,7 @@ export function buildPdcReport(
       }
       const days = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
       const txnCount = days.reduce((s, [, v]) => s + v.count, 0);
+      const trend = dailyTrend(data, f);
       kpis = [
         { label: 'Days Active', value: String(days.length), tone: 'blue' },
         { label: 'Transactions', value: String(txnCount), tone: 'slate' },
@@ -1101,8 +1103,8 @@ export function buildPdcReport(
           data: days.map(([d, v]) => ({ label: d.slice(5), value: v.count })),
           formatValue: (n) => String(Math.round(n)),
         },
-        ...(dailyTrend(data, f).length > 1
-          ? [{ kind: 'line' as const, title: 'Net money movement per day', data: dailyTrend(data, f), formatValue: compact }]
+        ...(trend.length > 1
+          ? [{ kind: 'line' as const, title: 'Net money movement per day', data: trend, formatValue: compact }]
           : []),
       ];
       sections.push({
@@ -1117,13 +1119,13 @@ export function buildPdcReport(
 
     case 'monthly': {
       const byMonth = new Map<string, { count: number; debit: number; credit: number }>();
+      const byTxn = linesByTxn(data);
       for (const t of data.transactions) {
         if (!inRange(t.date, f)) continue;
         const key = `${t.year}-${String(t.month).padStart(2, '0')}`;
         const cur = byMonth.get(key) ?? { count: 0, debit: 0, credit: 0 };
         cur.count += 1;
-        for (const l of data.ledger) {
-          if (l.txnId !== t.id) continue;
+        for (const l of byTxn.get(t.id) ?? []) {
           cur.debit += l.debit;
           cur.credit += l.credit;
         }
