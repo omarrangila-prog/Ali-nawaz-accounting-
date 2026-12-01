@@ -1,0 +1,7 @@
+# Not needed to build the website, and never uploaded to Vercel:
+# the Windows installer builds (over Vercel's 100 MB file limit) ...
+release
+# ... and the data backups / exports made by the repair tools, which hold
+# real financial records.
+tools/*-backup.json
+tools/*.csv
